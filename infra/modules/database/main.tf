@@ -28,10 +28,10 @@ locals {
 }
 
 resource "aws_launch_template" "db" {
-  name_prefix            = "${var.prefix}-db-"
-  image_id               = data.aws_ami.ubuntu.id
-  instance_type          = var.instance_type
-  vpc_security_group_ids = [var.db_sg_id]
+  name_prefix   = "${var.prefix}-db-"
+  image_id      = data.aws_ami.ubuntu.id
+  instance_type = var.instance_type
+  # SG задаётся на aws_instance (см. комментарий в модуле cluster)
   iam_instance_profile { name = var.instance_profile }
   monitoring { enabled = true }
 
@@ -73,8 +73,9 @@ resource "aws_launch_template" "db" {
 
 resource "aws_instance" "db" {
   for_each   = local.nodes
-  subnet_id  = var.db_subnet_ids[each.value.idx]
-  private_ip = each.value.ip
+  subnet_id              = var.db_subnet_ids[each.value.idx]
+  private_ip             = each.value.ip
+  vpc_security_group_ids = [var.db_sg_id]
   launch_template {
     id      = aws_launch_template.db.id
     version = "$Latest"

@@ -18,25 +18,27 @@ resource "aws_ecr_repository" "app" {
 }
 
 # ---------- бакет данных: вложения + бэкапы БД ----------
-resource "aws_s3_bucket" "data" {
-  bucket        = "${var.prefix}-data"
-  force_destroy = true
+# Learner Lab: SCP запрещает s3:GetBucketObjectLockConfiguration, а resource "aws_s3_bucket"
+# читает эту настройку и падает. Поэтому бакеты создаёт infra/bootstrap-state.sh,
+# а Terraform берёт их как data source и управляет всеми их настройками ниже.
+data "aws_s3_bucket" "data" {
+  bucket = "${var.prefix}-data"
 }
 
 resource "aws_s3_bucket_versioning" "data" {
-  bucket = aws_s3_bucket.data.id
+  bucket = data.aws_s3_bucket.data.id
   versioning_configuration { status = "Enabled" }
 }
 
 resource "aws_s3_bucket_server_side_encryption_configuration" "data" {
-  bucket = aws_s3_bucket.data.id
+  bucket = data.aws_s3_bucket.data.id
   rule {
     apply_server_side_encryption_by_default { sse_algorithm = "AES256" }
   }
 }
 
 resource "aws_s3_bucket_public_access_block" "data" {
-  bucket                  = aws_s3_bucket.data.id
+  bucket                  = data.aws_s3_bucket.data.id
   block_public_acls       = true
   block_public_policy     = true
   ignore_public_acls      = true
@@ -44,7 +46,7 @@ resource "aws_s3_bucket_public_access_block" "data" {
 }
 
 resource "aws_s3_bucket_lifecycle_configuration" "data" {
-  bucket     = aws_s3_bucket.data.id
+  bucket     = data.aws_s3_bucket.data.id
   depends_on = [aws_s3_bucket_versioning.data]
 
   rule {
@@ -75,20 +77,19 @@ resource "aws_s3_bucket_lifecycle_configuration" "data" {
 }
 
 # ---------- бакет access-логов ALB (нужен для трассировки request_id) ----------
-resource "aws_s3_bucket" "alb_logs" {
-  bucket        = "${var.prefix}-alb-logs"
-  force_destroy = true
+data "aws_s3_bucket" "alb_logs" {
+  bucket = "${var.prefix}-alb-logs"
 }
 
 resource "aws_s3_bucket_server_side_encryption_configuration" "alb_logs" {
-  bucket = aws_s3_bucket.alb_logs.id
+  bucket = data.aws_s3_bucket.alb_logs.id
   rule {
     apply_server_side_encryption_by_default { sse_algorithm = "AES256" } # ALB пишет только в SSE-S3
   }
 }
 
 resource "aws_s3_bucket_public_access_block" "alb_logs" {
-  bucket                  = aws_s3_bucket.alb_logs.id
+  bucket                  = data.aws_s3_bucket.alb_logs.id
   block_public_acls       = true
   block_public_policy     = true
   ignore_public_acls      = true
@@ -96,7 +97,7 @@ resource "aws_s3_bucket_public_access_block" "alb_logs" {
 }
 
 resource "aws_s3_bucket_lifecycle_configuration" "alb_logs" {
-  bucket = aws_s3_bucket.alb_logs.id
+  bucket = data.aws_s3_bucket.alb_logs.id
   rule {
     id     = "expire-alb-logs"
     status = "Enabled"
@@ -106,7 +107,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "alb_logs" {
 }
 
 resource "aws_s3_bucket_policy" "alb_logs" {
-  bucket = aws_s3_bucket.alb_logs.id
+  bucket = data.aws_s3_bucket.alb_logs.id
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -114,14 +115,14 @@ resource "aws_s3_bucket_policy" "alb_logs" {
       Effect    = "Allow"
       Principal = { AWS = data.aws_elb_service_account.this.arn }
       Action    = "s3:PutObject"
-      Resource  = "${aws_s3_bucket.alb_logs.arn}/alb/AWSLogs/${data.aws_caller_identity.this.account_id}/*"
+      Resource  = "${data.aws_s3_bucket.alb_logs.arn}/alb/AWSLogs/${data.aws_caller_identity.this.account_id}/*"
     }]
   })
   depends_on = [aws_s3_bucket_public_access_block.alb_logs]
 }
 
-output "data_bucket" { value = aws_s3_bucket.data.bucket }
-output "data_bucket_arn" { value = aws_s3_bucket.data.arn }
-output "alb_logs_bucket" { value = aws_s3_bucket.alb_logs.bucket }
+output "data_bucket" { value = data.aws_s3_bucket.data.bucket }
+output "data_bucket_arn" { value = data.aws_s3_bucket.data.arn }
+output "alb_logs_bucket" { value = data.aws_s3_bucket.alb_logs.bucket }
 output "ecr_repository_url" { value = aws_ecr_repository.app.repository_url }
 output "ecr_repository_arn" { value = aws_ecr_repository.app.arn }

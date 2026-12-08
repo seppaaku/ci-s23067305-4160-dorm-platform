@@ -11,3 +11,11 @@ aws s3api put-bucket-encryption --bucket "$BUCKET" --server-side-encryption-conf
 aws s3api put-public-access-block --bucket "$BUCKET" --public-access-block-configuration \
   BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
 echo "state bucket ready: s3://$BUCKET"
+
+# Бакеты данных и логов ALB тоже создаются здесь (Learner Lab не даёт Terraform читать
+# object lock у бакета). Настройки (версии, шифрование, lifecycle, политика) задаёт Terraform.
+PREFIX="${BUCKET%-tfstate}"
+for B in "$PREFIX-data" "$PREFIX-alb-logs"; do
+  aws s3api create-bucket --bucket "$B" --region "$REGION" >/dev/null 2>&1 || echo "$B exists"
+  echo "bucket ready: s3://$B"
+done
