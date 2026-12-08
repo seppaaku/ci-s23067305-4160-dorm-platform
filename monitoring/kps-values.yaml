@@ -1,0 +1,27 @@
+fullnameOverride: kps
+kubeEtcd: {enabled: false}
+kubeControllerManager: {enabled: false}
+kubeScheduler: {enabled: false}
+kubeProxy: {enabled: false}
+alertmanager: {enabled: false}          # уведомления идут через CloudWatch + SNS
+prometheus:
+  prometheusSpec:
+    retention: 3d
+    serviceMonitorSelectorNilUsesHelmValues: false
+    resources: {requests: {cpu: 100m, memory: 400Mi}, limits: {memory: 1Gi}}
+    additionalScrapeConfigs:              # postgres_exporter на VM БД (SG + NACL разрешают 9187 только с app-уровня)
+      - job_name: postgres
+        static_configs:
+          - targets: ["10.161.21.10:9187", "10.161.22.10:9187"]
+grafana:
+  admin: {existingSecret: grafana-admin, userKey: admin-user, passwordKey: admin-password}
+  grafana.ini:
+    server: {root_url: "%(protocol)s://%(domain)s/grafana/", serve_from_sub_path: true}
+  ingress:
+    enabled: true
+    ingressClassName: traefik
+    path: /grafana
+    pathType: Prefix
+    hosts: []
+  sidecar:
+    dashboards: {enabled: true, label: grafana_dashboard, searchNamespace: ALL}
