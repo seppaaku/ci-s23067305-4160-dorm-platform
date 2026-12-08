@@ -72,7 +72,7 @@ resource "aws_launch_template" "db" {
 }
 
 resource "aws_instance" "db" {
-  for_each   = local.nodes
+  for_each               = local.nodes
   subnet_id              = var.db_subnet_ids[each.value.idx]
   private_ip             = each.value.ip
   vpc_security_group_ids = [var.db_sg_id]

@@ -33,7 +33,7 @@ mkdir -p /home/ubuntu/.kube
 cp /etc/rancher/k3s/k3s.yaml /home/ubuntu/.kube/config
 chown -R ubuntu:ubuntu /home/ubuntu/.kube
 usermod -aG docker ubuntu
-cat >> /home/ubuntu/.bashrc 'EOF'
+cat >> /home/ubuntu/.bashrc <<'EOF'
 export KUBECONFIG=/home/ubuntu/.kube/config
 export AWS_DEFAULT_REGION=${region}
 alias k=kubectl
@@ -41,7 +41,7 @@ EOF
 curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
 
 # pull-секрет ECR создаётся на ноде по роли и обновляется каждые 6 ч (токен живёт 12 ч), в git его нет
-cat > /usr/local/bin/ecr-refresh.sh 'EOF'
+cat > /usr/local/bin/ecr-refresh.sh <<'EOF'
 #!/bin/bash
 set -euo pipefail
 export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
@@ -53,7 +53,7 @@ kubectl -n "$NS" create secret docker-registry ecr-cred --docker-server=${ecr_re
 EOF
 
 # удаляем из кластера ноды, которые ASG удалил (NotReady дольше 10 минут)
-cat > /usr/local/bin/cleanup-nodes.sh 'EOF'
+cat > /usr/local/bin/cleanup-nodes.sh <<'EOF'
 #!/bin/bash
 set -euo pipefail
 export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
@@ -65,7 +65,7 @@ EOF
 chmod 0755 /usr/local/bin/ecr-refresh.sh /usr/local/bin/cleanup-nodes.sh
 
 for job in ecr-refresh cleanup-nodes; do
-  cat > "/etc/systemd/system/$job.service" EOF
+  cat > "/etc/systemd/system/$job.service" <<EOF
 [Unit]
 Description=${prefix} $job
 After=k3s.service
@@ -74,14 +74,14 @@ Type=oneshot
 ExecStart=/usr/local/bin/$job.sh
 EOF
 done
-cat > /etc/systemd/system/ecr-refresh.timer 'EOF'
+cat > /etc/systemd/system/ecr-refresh.timer <<'EOF'
 [Timer]
 OnBootSec=1min
 OnUnitActiveSec=6h
 [Install]
 WantedBy=timers.target
 EOF
-cat > /etc/systemd/system/cleanup-nodes.timer 'EOF'
+cat > /etc/systemd/system/cleanup-nodes.timer <<'EOF'
 [Timer]
 OnBootSec=5min
 OnUnitActiveSec=5min

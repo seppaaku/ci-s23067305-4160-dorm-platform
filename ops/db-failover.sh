@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Failover: остановить primary -> promote replica -> переключить приложение. Мерит RTO и проверяет RPO.
-# Использование: ops/db-failover.sh https://alb-url>
+# Использование: ops/db-failover.sh <https://alb-url>
 set -euo pipefail
 P=ci-s23067305-4160; NS=$P
 OLD=10.161.21.10; NEW=10.161.22.10
-URL="${1:?usage: $0 app-url>}"
+URL="${1:?usage: $0 <app-url>}"
 id_of() { aws ec2 describe-instances --filters "Name=private-ip-address,Values=$1" "Name=instance-state-name,Values=running" \
             --query 'Reservations[0].Instances[0].InstanceId' --output text; }
 PRI=$(id_of $OLD); REP=$(id_of $NEW)

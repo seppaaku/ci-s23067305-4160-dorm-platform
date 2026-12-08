@@ -13,7 +13,7 @@ export const options = {
     { duration: '4m', target: 150 },
     { duration: '30s', target: 0 },      // дальше 15 минут наблюдаем scale-in
   ],
-  thresholds: { http_req_failed: ['rate0.02'] },
+  thresholds: { http_req_failed: ['rate<0.02'] },
 };
 
 export default function () {

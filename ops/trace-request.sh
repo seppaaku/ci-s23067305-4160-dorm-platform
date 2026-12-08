@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Один запрос: access log ALB (S3) -> лог пода (CloudWatch Logs Insights).
 # ALB ставит X-Amzn-Trace-Id, приложение использует его как request_id и возвращает в x-request-id.
-# Использование: ops/trace-request.sh https://alb-url> [trace-id]
+# Использование: ops/trace-request.sh <https://alb-url> [trace-id]
 set -euo pipefail
 P=ci-s23067305-4160
-URL="${1:?usage: $0 app-url> [trace-id]}"
+URL="${1:?usage: $0 <app-url> [trace-id]}"
 TRACE="${2:-}"
 if [[ -z "$TRACE" ]]; then
   TRACE=$(curl -sk -D - -o /dev/null "$URL/api/items" | awk -F': ' 'tolower($1)=="x-request-id"{print $2}' | tr -d '\r')
