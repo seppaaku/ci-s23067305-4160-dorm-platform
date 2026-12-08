@@ -1,1 +1,3 @@
 # Accepted findings: one line with the reason, then the ID (see report section 10)
+# Nodes and DB live in private subnets and reach AWS APIs (ECR, S3, Secrets Manager, SSM, CloudWatch) and apt only via the NAT gateway; AWS endpoints have no fixed IPs, ingress stays restricted by SG + NACL
+AWS-0104
