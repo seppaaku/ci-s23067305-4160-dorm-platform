@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Политика варианта ci-s23067305-4160: длина >= 13, спецсимвол не обязателен.
-# Использование: scripts/check_password_policy.sh base-url>
+# Использование: scripts/check_password_policy.sh <base-url>
 set -euo pipefail
-URL="${1:?usage: $0 base-url>}"
+URL="${1:?usage: $0 <base-url>}"
 WEAK=("Short12345ab" "alllower12345" "ALLUPPER12345" "NoDigitsInHereAtAll" "password123")
 STRONG=("Dormrepairs2026" "Room312Leaking" "Dorm2026Repairs!")
 

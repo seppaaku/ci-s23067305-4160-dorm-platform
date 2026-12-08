@@ -48,7 +48,7 @@ set +x
 install -d -m 0700 -o postgres -g postgres "$SECRETS"
 JSON=$(aws secretsmanager get-secret-value --secret-id "${secret_name}" --query SecretString --output text)
 for k in DB_ADMIN_PASSWORD DB_PASSWORD DB_RO_PASSWORD DB_REPL_PASSWORD DB_MONITOR_PASSWORD; do
-  printf '%s' "$(jq -r --arg k "$k" '.[$k]' "$JSON")" > "$SECRETS/$k"
+  printf '%s' "$(jq -r --arg k "$k" '.[$k]' <<<"$JSON")" > "$SECRETS/$k"
   chown postgres:postgres "$SECRETS/$k"
   chmod 0400 "$SECRETS/$k"
 done
@@ -64,7 +64,7 @@ set -x
 
 # ---------- конфигурация ----------
 CONF="/etc/postgresql/$PGVER/main"
-cat > "$CONF/conf.d/10-${prefix}.conf" EOF
+cat > "$CONF/conf.d/10-${prefix}.conf" <<EOF
 listen_addresses = '*'
 password_encryption = 'scram-sha-256'
 shared_preload_libraries = 'passwordcheck'
@@ -78,7 +78,7 @@ log_connections = on
 log_disconnections = on
 EOF
 
-cat >> "$CONF/pg_hba.conf" EOF
+cat >> "$CONF/pg_hba.conf" <<EOF
 # ---- ${prefix}: only app tier and the other DB node ----
 %{ for c in app_cidrs ~}
 host  dorm         app_rw,app_ro  ${c}  scram-sha-256
@@ -91,7 +91,7 @@ systemctl restart "postgresql@$PGVER-main"
 
 # ---------- роли (primary) или копия с primary (replica) ----------
 if [ "$ROLE" = primary ]; then
-  cat > /tmp/roles.sql 'SQL'
+  cat > /tmp/roles.sql <<'SQL'
 \set ON_ERROR_STOP on
 \set admin_pw `cat /etc/pg-secrets/DB_ADMIN_PASSWORD`
 \set rw_pw `cat /etc/pg-secrets/DB_PASSWORD`
@@ -145,7 +145,7 @@ fi
 systemctl restart prometheus-postgres-exporter
 
 # ---------- бэкап каждый час (RPO 1 ч). На реплике пропускается, после failover заработает сам ----------
-cat > /usr/local/bin/pg-backup.sh 'EOF'
+cat > /usr/local/bin/pg-backup.sh <<'EOF'
 #!/bin/bash
 set -euo pipefail
 export AWS_DEFAULT_REGION="${region}"
@@ -159,7 +159,7 @@ echo "backup ok: backups/pg/dorm-$TS.dump"
 EOF
 
 # ---------- снапшот диска раз в день, хранение ${retention_days} дней ----------
-cat > /usr/local/bin/ebs-snapshot.sh 'EOF'
+cat > /usr/local/bin/ebs-snapshot.sh <<'EOF'
 #!/bin/bash
 set -euo pipefail
 export AWS_DEFAULT_REGION="${region}"
@@ -173,14 +173,14 @@ aws ec2 create-snapshot --volume-id "$VOL" --description "${prefix} pgdata $(hos
 CUTOFF=$(date -u -d "-${retention_days} days" +%Y-%m-%dT%H:%M:%S)
 for s in $(aws ec2 describe-snapshots --owner-ids self \
     --filters "Name=tag:Project,Values=${prefix}" "Name=tag:Purpose,Values=pgdata" \
-    --query "Snapshots[?StartTime='$CUTOFF'].SnapshotId" --output text); do
+    --query "Snapshots[?StartTime<='$CUTOFF'].SnapshotId" --output text); do
   aws ec2 delete-snapshot --snapshot-id "$s" && echo "deleted old $s"
 done
 EOF
 chmod 0755 /usr/local/bin/pg-backup.sh /usr/local/bin/ebs-snapshot.sh
 
 for job in pg-backup ebs-snapshot; do
-  cat > "/etc/systemd/system/$job.service" EOF
+  cat > "/etc/systemd/system/$job.service" <<EOF
 [Unit]
 Description=${prefix} $job
 After=network-online.target postgresql.service
@@ -189,7 +189,7 @@ Type=oneshot
 ExecStart=/usr/local/bin/$job.sh
 EOF
 done
-cat > /etc/systemd/system/pg-backup.timer 'EOF'
+cat > /etc/systemd/system/pg-backup.timer <<'EOF'
 [Timer]
 OnCalendar=hourly
 RandomizedDelaySec=120
@@ -197,7 +197,7 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 EOF
-cat > /etc/systemd/system/ebs-snapshot.timer 'EOF'
+cat > /etc/systemd/system/ebs-snapshot.timer <<'EOF'
 [Timer]
 OnCalendar=*-*-* 02:30:00
 Persistent=true
@@ -210,7 +210,7 @@ systemctl enable --now pg-backup.timer ebs-snapshot.timer
 # ---------- CloudWatch agent: логи PostgreSQL + заполненность диска ----------
 curl -fsSL -o /tmp/cwa.deb https://amazoncloudwatch-agent.s3.amazonaws.com/ubuntu/amd64/latest/amazon-cloudwatch-agent.deb
 dpkg -i /tmp/cwa.deb
-cat > /opt/aws/amazon-cloudwatch-agent/etc/cwa.json 'EOF'
+cat > /opt/aws/amazon-cloudwatch-agent/etc/cwa.json <<'EOF'
 {
   "logs": {"logs_collected": {"files": {"collect_list": [
     {"file_path": "/var/log/postgresql/postgresql-18-main.log", "log_group_name": "/${prefix}/db", "log_stream_name": "{hostname}-postgres"},

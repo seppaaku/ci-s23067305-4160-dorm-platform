@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Деплой образа из ECR. Использование: ops/deploy.sh tag>  (git SHA из 7 символов; latest запрещён)
+# Деплой образа из ECR. Использование: ops/deploy.sh <tag>  (git SHA из 7 символов; latest запрещён)
 # Падает (exit != 0), если новые поды не стали Ready за 180 с: CD-джоб потому и краснеет.
 set -euo pipefail
-TAG="${1:?usage: $0 image-tag>}"
+TAG="${1:?usage: $0 <image-tag>}"
 [[ "$TAG" != "latest" ]] || { echo "refusing to deploy latest" >&2; exit 2; }
 P=ci-s23067305-4160
 GIT_SHA="${GIT_SHA:-$(git rev-parse HEAD 2>/dev/null || echo unknown)}"
