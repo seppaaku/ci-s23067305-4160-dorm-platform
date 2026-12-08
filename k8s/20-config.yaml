@@ -5,7 +5,7 @@ metadata:
   namespace: ci-s23067305-4160
 data:
   APP_NAME: "Dorm Repairs"
-  APP_OWNER: "Фамилия Имя (s23067305)"
+  APP_OWNER: "Zharaskhan Miramuly (s23067305)"
   # адрес primary; при failover скрипт ops/db-failover.sh переключает его на 10.161.22.10
   DB_URL: "postgresql+psycopg://app_rw:${DB_PASSWORD}@10.161.21.10:5432/dorm"
   STORAGE_BACKEND: "s3"
