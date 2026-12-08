@@ -40,10 +40,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: report HIGH+CRITICAL (для таблицы находок)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with: {scan-type: config, scan-ref: ., severity: "HIGH,CRITICAL", exit-code: "0", trivyignores: .trivyignore}
       - name: gate on CRITICAL
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with: {scan-type: config, scan-ref: ., severity: CRITICAL, exit-code: "1", trivyignores: .trivyignore}
 
   image-scan:
@@ -52,10 +52,10 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker build -t app:${{ github.sha }} .
       - name: report HIGH+CRITICAL
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with: {image-ref: "app:${{ github.sha }}", severity: "HIGH,CRITICAL", ignore-unfixed: true, exit-code: "0"}
       - name: gate on CRITICAL (требование CSS4005)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with: {image-ref: "app:${{ github.sha }}", severity: CRITICAL, ignore-unfixed: true, exit-code: "1", trivyignores: .trivyignore}
 
   password-policy:
