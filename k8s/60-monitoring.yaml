@@ -1,0 +1,8 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: ci-s23067305-4160-app
+  namespace: ci-s23067305-4160
+spec:
+  selector: {matchLabels: {app: ci-s23067305-4160-app}}
+  endpoints: [{port: http, path: /metrics, interval: 15s}]
