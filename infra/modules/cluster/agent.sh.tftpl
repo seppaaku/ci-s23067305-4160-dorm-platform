@@ -1,0 +1,30 @@
+#!/bin/bash
+# k3s agent from ASG: joins the cluster at boot with the token from Secrets Manager.
+set -euxo pipefail
+exec > >(tee -a /var/log/bootstrap.log) 2>&1
+export AWS_DEFAULT_REGION="${region}"
+
+imds() {
+  local t
+  t=$(curl -sX PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 300')
+  curl -s -H "X-aws-ec2-metadata-token: $t" "http://169.254.169.254/latest/meta-data/$1"
+}
+AZ=$(imds placement/availability-zone)
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+apt-get install -y curl jq unzip unattended-upgrades
+systemctl enable --now unattended-upgrades
+curl -fsSL https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip -o /tmp/awscli.zip
+unzip -q /tmp/awscli.zip -d /tmp && /tmp/aws/install
+
+# ждём, пока поднимется API сервера
+until curl -sk --max-time 5 -o /dev/null https://${server_ip}:6443/ping; do sleep 10; done
+
+set +x
+K3S_TOKEN=$(aws secretsmanager get-secret-value --secret-id "${token_secret}" --query SecretString --output text)
+export K3S_TOKEN K3S_URL="https://${server_ip}:6443"
+curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="agent --node-label topology.kubernetes.io/zone=$AZ" sh -
+unset K3S_TOKEN
+set -x
+echo "k3s agent joined from $AZ"
