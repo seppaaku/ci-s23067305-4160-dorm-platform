@@ -1,0 +1,22 @@
+name: rollback
+on:
+  workflow_dispatch:
+    inputs:
+      tag: {description: "Image tag (git SHA). Empty = rollout undo to previous revision", required: false, default: ""}
+concurrency: {group: deploy, cancel-in-progress: false}
+permissions: {contents: read}
+env:
+  AWS_DEFAULT_REGION: us-east-1
+  KUBECONFIG: /home/ubuntu/.kube/config
+jobs:
+  rollback:
+    runs-on: [self-hosted, k3s]
+    steps:
+      - uses: actions/checkout@v4
+      - env: {TAG: "${{ inputs.tag }}"}
+        run: |
+          NS=ci-s23067305-4160; D=ci-s23067305-4160-app
+          kubectl -n $NS rollout history deployment/$D
+          if [ -n "$TAG" ]; then bash ops/deploy.sh "$TAG"
+          else kubectl -n $NS rollout undo deployment/$D && kubectl -n $NS rollout status deployment/$D --timeout=180s; fi
+          kubectl -n $NS get deploy $D -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'

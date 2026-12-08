@@ -1,0 +1,34 @@
+name: cd
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency: {group: deploy, cancel-in-progress: false}
+permissions: {contents: read}
+env:
+  AWS_DEFAULT_REGION: us-east-1
+  KUBECONFIG: /home/ubuntu/.kube/config
+  ECR_REPO_NAME: ci-s23067305-4160/app
+jobs:
+  build-push-deploy:
+    runs-on: [self-hosted, k3s]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and push (immutable tag = git SHA)
+        run: |
+          SHA="${GITHUB_SHA::7}"
+          REPO=$(aws ecr describe-repositories --repository-names "$ECR_REPO_NAME" --query 'repositories[0].repositoryUri' --output text)
+          aws ecr get-login-password | docker login -u AWS --password-stdin "${REPO%%/*}"
+          if aws ecr describe-images --repository-name "$ECR_REPO_NAME" --image-ids imageTag="$SHA" >/dev/null 2>&1; then
+            echo "already in ECR"; else docker build -t "$REPO:$SHA" . && docker push "$REPO:$SHA"; fi
+      - name: ECR scan result (scan on push)
+        run: |
+          sleep 20
+          aws ecr describe-image-scan-findings --repository-name "$ECR_REPO_NAME" --image-id imageTag="${GITHUB_SHA::7}" \
+            --query 'imageScanFindings.findingSeverityCounts' || true
+      - name: Deploy and wait for readiness (fails the job if pods are not Ready)
+        run: GIT_SHA="$GITHUB_SHA" bash ops/deploy.sh "${GITHUB_SHA::7}"
+      - name: Smoke test through the ALB
+        run: |
+          DNS=$(aws elbv2 describe-load-balancers --names ci-s23067305-4160-alb --query 'LoadBalancers[0].DNSName' --output text)
+          curl -fsSk "https://$DNS/readyz" && curl -fsSk "https://$DNS/info"
