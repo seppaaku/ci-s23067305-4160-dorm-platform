@@ -29,10 +29,10 @@ locals {
 
 # ---------- сервер ----------
 resource "aws_launch_template" "server" {
-  name_prefix            = "${var.prefix}-k3s-server-"
-  image_id               = data.aws_ami.ubuntu.id
-  instance_type          = var.server_type
-  vpc_security_group_ids = [var.node_sg_id]
+  name_prefix   = "${var.prefix}-k3s-server-"
+  image_id      = data.aws_ami.ubuntu.id
+  instance_type = var.server_type
+  # SG задаётся на aws_instance: при subnet_id + private_ip AWS запрещает SG и в шаблоне, и в инстансе
   iam_instance_profile { name = var.instance_profile }
   monitoring { enabled = true }
   metadata_options {
@@ -58,8 +58,9 @@ resource "aws_launch_template" "server" {
 }
 
 resource "aws_instance" "server" {
-  subnet_id  = var.app_subnet_ids[0]
-  private_ip = local.server_ip
+  subnet_id              = var.app_subnet_ids[0]
+  private_ip             = local.server_ip
+  vpc_security_group_ids = [var.node_sg_id]
   launch_template {
     id      = aws_launch_template.server.id
     version = "$Latest"
