@@ -1,0 +1,93 @@
+#!/bin/bash
+# k3s server for ${prefix}. Log: /var/log/bootstrap.log
+set -euxo pipefail
+exec > >(tee -a /var/log/bootstrap.log) 2>&1
+export AWS_DEFAULT_REGION="${region}"
+
+imds() {
+  local t
+  t=$(curl -sX PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 300')
+  curl -s -H "X-aws-ec2-metadata-token: $t" "http://169.254.169.254/latest/meta-data/$1"
+}
+AZ=$(imds placement/availability-zone)
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+apt-get install -y curl jq unzip git docker.io unattended-upgrades
+systemctl enable --now unattended-upgrades
+curl -fsSL https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip -o /tmp/awscli.zip
+unzip -q /tmp/awscli.zip -d /tmp && /tmp/aws/install
+
+# токен читаем из Secrets Manager при загрузке, в user data его нет
+set +x
+K3S_TOKEN=$(aws secretsmanager get-secret-value --secret-id "${token_secret}" --query SecretString --output text)
+export K3S_TOKEN
+curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="server --node-name ${prefix}-server \
+  --node-label topology.kubernetes.io/zone=$AZ --write-kubeconfig-mode 0640 --tls-san ${server_ip}" sh -
+unset K3S_TOKEN
+set -x
+until /usr/local/bin/kubectl get nodes >/dev/null 2>&1; do sleep 5; done
+
+# kubeconfig, docker и переменные для ubuntu (и для GitHub runner)
+mkdir -p /home/ubuntu/.kube
+cp /etc/rancher/k3s/k3s.yaml /home/ubuntu/.kube/config
+chown -R ubuntu:ubuntu /home/ubuntu/.kube
+usermod -aG docker ubuntu
+cat >> /home/ubuntu/.bashrc 'EOF'
+export KUBECONFIG=/home/ubuntu/.kube/config
+export AWS_DEFAULT_REGION=${region}
+alias k=kubectl
+EOF
+curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+
+# pull-секрет ECR создаётся на ноде по роли и обновляется каждые 6 ч (токен живёт 12 ч), в git его нет
+cat > /usr/local/bin/ecr-refresh.sh 'EOF'
+#!/bin/bash
+set -euo pipefail
+export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+NS=${prefix}
+TOKEN=$(aws ecr get-login-password --region ${region})
+kubectl get ns "$NS" >/dev/null 2>&1 || kubectl create ns "$NS"
+kubectl -n "$NS" create secret docker-registry ecr-cred --docker-server=${ecr_registry} \
+  --docker-username=AWS --docker-password="$TOKEN" --dry-run=client -o yaml | kubectl apply -f -
+EOF
+
+# удаляем из кластера ноды, которые ASG удалил (NotReady дольше 10 минут)
+cat > /usr/local/bin/cleanup-nodes.sh 'EOF'
+#!/bin/bash
+set -euo pipefail
+export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+kubectl get nodes -o json | jq -r '.items[]
+  | select(any(.status.conditions[]; .type == "Ready" and .status != "True"
+      and ((now - (.lastTransitionTime | fromdateiso8601)) > 600)))
+  | .metadata.name' | xargs -r kubectl delete node
+EOF
+chmod 0755 /usr/local/bin/ecr-refresh.sh /usr/local/bin/cleanup-nodes.sh
+
+for job in ecr-refresh cleanup-nodes; do
+  cat > "/etc/systemd/system/$job.service" EOF
+[Unit]
+Description=${prefix} $job
+After=k3s.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/$job.sh
+EOF
+done
+cat > /etc/systemd/system/ecr-refresh.timer 'EOF'
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=6h
+[Install]
+WantedBy=timers.target
+EOF
+cat > /etc/systemd/system/cleanup-nodes.timer 'EOF'
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+[Install]
+WantedBy=timers.target
+EOF
+systemctl daemon-reload
+systemctl enable --now ecr-refresh.timer cleanup-nodes.timer
+echo "k3s server bootstrap finished in $AZ"

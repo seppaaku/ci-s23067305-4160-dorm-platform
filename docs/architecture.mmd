@@ -1,0 +1,25 @@
+flowchart TB
+  user((User)) -->|HTTPS 443, HTTP 80 redirect| alb
+  dev((Developer)) -->|PR / merge| gh[GitHub Actions]
+  subgraph VPC["VPC 10.161.0.0/16, us-east-1"]
+    subgraph AZA["us-east-1a"]
+      pubA["public 10.161.1.0/24: ALB node, NAT GW"]
+      appA["app 10.161.11.0/24: k3s server 10.161.11.10 + agent(s)"]
+      dbA[("db 10.161.21.0/24: PG primary 10.161.21.10")]
+    end
+    subgraph AZB["us-east-1b"]
+      pubB["public 10.161.2.0/24: ALB node"]
+      appB["app 10.161.12.0/24: agent(s) from ASG"]
+      dbB[("db 10.161.22.0/24: PG replica 10.161.22.10")]
+    end
+  end
+  alb["ALB, self-signed TLS, health /readyz"] --> appA & appB
+  appA & appB -->|5432 only from node SG| dbA
+  dbA -->|streaming replication| dbB
+  appA & appB -->|egress| pubA
+  dbA -->|hourly pg_dump| s3[("S3 ci-s23067305-4160-data: items/, backups/")]
+  appA & appB --> s3
+  appA & appB --> sm[Secrets Manager]
+  dbA & dbB --> sm
+  gh -.jobs.-> runner["self-hosted runner on k3s server"] -->|push SHA| ecr[ECR]
+  appA & appB & dbA & dbB --> cw["CloudWatch: logs, 4 alarms -> SNS email"]

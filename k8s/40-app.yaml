@@ -1,0 +1,42 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: ci-s23067305-4160-app
+  namespace: ci-s23067305-4160
+  labels: {app: ci-s23067305-4160-app}
+spec:
+  selector: {app: ci-s23067305-4160-app}
+  ports: [{name: http, port: 80, targetPort: http}]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ci-s23067305-4160-app
+  namespace: ci-s23067305-4160
+spec:
+  ingressClassName: traefik
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: {service: {name: ci-s23067305-4160-app, port: {number: 80}}}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: ci-s23067305-4160-app
+  namespace: ci-s23067305-4160
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: ci-s23067305-4160-app}
+  minReplicas: 2
+  maxReplicas: 8
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 50}}   # вариант
+  behavior:
+    scaleUp:                                # spiky: быстро вверх
+      stabilizationWindowSeconds: 0
+      policies: [{type: Percent, value: 100, periodSeconds: 15}]
+    scaleDown:                              # и спокойно вниз, чтобы не дёргаться между всплесками
+      stabilizationWindowSeconds: 120

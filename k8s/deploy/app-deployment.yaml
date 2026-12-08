@@ -1,0 +1,70 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ci-s23067305-4160-app
+  namespace: ci-s23067305-4160
+  labels: {app: ci-s23067305-4160-app}
+spec:
+  revisionHistoryLimit: 10
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  selector:
+    matchLabels: {app: ci-s23067305-4160-app}
+  template:
+    metadata:
+      labels: {app: ci-s23067305-4160-app}
+    spec:
+      imagePullSecrets: [{name: ecr-cred}]
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:           # поды в обеих зонах и на разных нодах
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway   # при отказе зоны поды всё равно переедут в другую
+          labelSelector: {matchLabels: {app: ci-s23067305-4160-app}}
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector: {matchLabels: {app: ci-s23067305-4160-app}}
+      containers:
+        - name: app
+          image: APP_IMAGE
+          ports: [{name: http, containerPort: 8000}]
+          envFrom: [{configMapRef: {name: ci-s23067305-4160-app-config}}]
+          env:
+            - {name: SECRET_KEY_FILE, value: /run/secrets/app/SECRET_KEY}
+            - {name: DB_PASSWORD_FILE, value: /run/secrets/app/DB_PASSWORD}
+            - {name: APP_VERSION, value: "APP_VERSION_VALUE"}
+            - {name: GIT_SHA, value: "GIT_SHA_VALUE"}
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          lifecycle:
+            preStop: {exec: {command: ["sleep", "5"]}}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: app-secrets, mountPath: /run/secrets/app, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: app-secrets
+          secret:
+            secretName: ci-s23067305-4160-app-secrets
+            defaultMode: 0440            # читает только владелец и группа 10001 (fsGroup)
+        - {name: tmp, emptyDir: {}}

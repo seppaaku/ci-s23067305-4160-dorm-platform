@@ -18,3 +18,13 @@ data/
 # keys
 *.pem
 *.key
+
+# infra / k8s
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+tfplan
+*.pem
+*.key
+kubeconfig*
+.env

@@ -1,0 +1,228 @@
+#!/bin/bash
+# PostgreSQL 18 node for ${prefix}. Role (primary/replica) is chosen by private IP.
+# Log: /var/log/bootstrap.log (shipped to CloudWatch /${prefix}/db)
+set -euxo pipefail
+exec > >(tee -a /var/log/bootstrap.log) 2>&1
+
+PRIMARY_IP="${primary_ip}"
+PGVER=18
+SECRETS=/etc/pg-secrets
+export AWS_DEFAULT_REGION="${region}"
+
+imds() {
+  local t
+  t=$(curl -sX PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 300')
+  curl -s -H "X-aws-ec2-metadata-token: $t" "http://169.254.169.254/latest/meta-data/$1"
+}
+if [ "$(imds local-ipv4)" = "$PRIMARY_IP" ]; then ROLE=primary; else ROLE=replica; fi
+echo "role=$ROLE"
+
+# ---------- пакеты, автоматические security-обновления ----------
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+apt-get install -y curl ca-certificates gnupg unzip jq unattended-upgrades postgresql-common
+systemctl enable --now unattended-upgrades
+curl -fsSL https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip -o /tmp/awscli.zip
+unzip -q /tmp/awscli.zip -d /tmp && /tmp/aws/install
+
+# ---------- отдельный диск данных ----------
+DEV=/dev/nvme1n1
+for i in $(seq 1 60); do [ -b "$DEV" ] && break; sleep 5; done
+[ -b "$DEV" ]
+blkid "$DEV" || mkfs.ext4 -L pgdata "$DEV"
+mkdir -p /var/lib/postgresql
+grep -q 'LABEL=pgdata' /etc/fstab || echo 'LABEL=pgdata /var/lib/postgresql ext4 defaults,nofail 0 2' >> /etc/fstab
+mount -a
+chown postgres:postgres /var/lib/postgresql
+
+# ---------- PostgreSQL 18 (репозиторий PGDG) + exporter ----------
+install -d /usr/share/postgresql-common/pgdg
+curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main" \
+  > /etc/apt/sources.list.d/pgdg.list
+apt-get update -y
+apt-get install -y "postgresql-$PGVER" prometheus-postgres-exporter
+
+# ---------- секреты: Secrets Manager -> файлы 0400, владелец postgres ----------
+set +x
+install -d -m 0700 -o postgres -g postgres "$SECRETS"
+JSON=$(aws secretsmanager get-secret-value --secret-id "${secret_name}" --query SecretString --output text)
+for k in DB_ADMIN_PASSWORD DB_PASSWORD DB_RO_PASSWORD DB_REPL_PASSWORD DB_MONITOR_PASSWORD; do
+  printf '%s' "$(jq -r --arg k "$k" '.[$k]' "$JSON")" > "$SECRETS/$k"
+  chown postgres:postgres "$SECRETS/$k"
+  chmod 0400 "$SECRETS/$k"
+done
+printf '%s:5432:replication:replicator:%s\n' "$PRIMARY_IP" "$(cat $SECRETS/DB_REPL_PASSWORD)" > /var/lib/postgresql/.pgpass
+chown postgres:postgres /var/lib/postgresql/.pgpass && chmod 0600 /var/lib/postgresql/.pgpass
+MON_PW=$(cat $SECRETS/DB_MONITOR_PASSWORD)
+printf "DATA_SOURCE_NAME='postgresql://monitor:%s@127.0.0.1:5432/postgres?sslmode=disable'\n" "$MON_PW" \
+  > /etc/default/prometheus-postgres-exporter
+chown root:prometheus /etc/default/prometheus-postgres-exporter
+chmod 0640 /etc/default/prometheus-postgres-exporter
+unset JSON MON_PW
+set -x
+
+# ---------- конфигурация ----------
+CONF="/etc/postgresql/$PGVER/main"
+cat > "$CONF/conf.d/10-${prefix}.conf" EOF
+listen_addresses = '*'
+password_encryption = 'scram-sha-256'
+shared_preload_libraries = 'passwordcheck'
+passwordcheck.min_password_length = ${pw_min_len}
+wal_level = replica
+max_wal_senders = 5
+wal_keep_size = '512MB'
+hot_standby = on
+log_line_prefix = '%m [%p] %u@%d %r '
+log_connections = on
+log_disconnections = on
+EOF
+
+cat >> "$CONF/pg_hba.conf" EOF
+# ---- ${prefix}: only app tier and the other DB node ----
+%{ for c in app_cidrs ~}
+host  dorm         app_rw,app_ro  ${c}  scram-sha-256
+%{ endfor ~}
+%{ for c in db_cidrs ~}
+host  replication  replicator     ${c}  scram-sha-256
+%{ endfor ~}
+EOF
+systemctl restart "postgresql@$PGVER-main"
+
+# ---------- роли (primary) или копия с primary (replica) ----------
+if [ "$ROLE" = primary ]; then
+  cat > /tmp/roles.sql 'SQL'
+\set ON_ERROR_STOP on
+\set admin_pw `cat /etc/pg-secrets/DB_ADMIN_PASSWORD`
+\set rw_pw `cat /etc/pg-secrets/DB_PASSWORD`
+\set ro_pw `cat /etc/pg-secrets/DB_RO_PASSWORD`
+\set repl_pw `cat /etc/pg-secrets/DB_REPL_PASSWORD`
+\set mon_pw `cat /etc/pg-secrets/DB_MONITOR_PASSWORD`
+CREATE ROLE admin      LOGIN PASSWORD :'admin_pw';
+CREATE ROLE app_rw     LOGIN PASSWORD :'rw_pw' CONNECTION LIMIT 50;
+CREATE ROLE app_ro     LOGIN PASSWORD :'ro_pw' CONNECTION LIMIT 10;
+CREATE ROLE replicator LOGIN REPLICATION PASSWORD :'repl_pw';
+CREATE ROLE monitor    LOGIN PASSWORD :'mon_pw' CONNECTION LIMIT 3;
+GRANT pg_monitor TO monitor;
+CREATE DATABASE dorm OWNER admin;
+\connect dorm
+REVOKE ALL ON DATABASE dorm FROM PUBLIC;
+GRANT CONNECT ON DATABASE dorm TO app_rw, app_ro, monitor;
+ALTER SCHEMA public OWNER TO admin;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO app_rw, app_ro;
+-- Таблицу создаёт admin (миграция), а не приложение: так app_rw не владелец и не может DROP
+SET ROLE admin;
+CREATE TABLE items (
+  id              SERIAL PRIMARY KEY,
+  title           VARCHAR(200) NOT NULL,
+  description     TEXT NOT NULL DEFAULT '',
+  created_at      TIMESTAMP NOT NULL DEFAULT now(),
+  attachment_key  VARCHAR(300),
+  attachment_name VARCHAR(200),
+  attachment_type VARCHAR(100)
+);
+GRANT SELECT, INSERT, UPDATE, DELETE ON items TO app_rw;
+GRANT USAGE, SELECT ON SEQUENCE items_id_seq TO app_rw;
+GRANT SELECT ON items TO app_ro;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app_rw;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO app_ro;
+RESET ROLE;
+SQL
+  sudo -u postgres psql -f /tmp/roles.sql
+  rm -f /tmp/roles.sql
+else
+  until pg_isready -h "$PRIMARY_IP" -p 5432; do sleep 10; done
+  systemctl stop "postgresql@$PGVER-main"
+  for i in $(seq 1 30); do
+    rm -rf "/var/lib/postgresql/$PGVER/main"
+    if sudo -u postgres pg_basebackup -h "$PRIMARY_IP" -U replicator -w \
+         -D "/var/lib/postgresql/$PGVER/main" -R -X stream -c fast; then break; fi
+    sleep 20   # primary ещё создаёт роли
+  done
+  systemctl start "postgresql@$PGVER-main"
+fi
+systemctl restart prometheus-postgres-exporter
+
+# ---------- бэкап каждый час (RPO 1 ч). На реплике пропускается, после failover заработает сам ----------
+cat > /usr/local/bin/pg-backup.sh 'EOF'
+#!/bin/bash
+set -euo pipefail
+export AWS_DEFAULT_REGION="${region}"
+if [ "$(sudo -u postgres psql -tAc 'SELECT pg_is_in_recovery()')" = "t" ]; then echo "replica: skip"; exit 0; fi
+TS=$(date -u +%Y%m%dT%H%M%SZ)
+F="/tmp/dorm-$TS.dump"
+sudo -u postgres pg_dump -Fc -d dorm -f "$F"
+aws s3 cp "$F" "s3://${bucket}/backups/pg/dorm-$TS.dump" --only-show-errors
+rm -f "$F"
+echo "backup ok: backups/pg/dorm-$TS.dump"
+EOF
+
+# ---------- снапшот диска раз в день, хранение ${retention_days} дней ----------
+cat > /usr/local/bin/ebs-snapshot.sh 'EOF'
+#!/bin/bash
+set -euo pipefail
+export AWS_DEFAULT_REGION="${region}"
+T=$(curl -sX PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60')
+IID=$(curl -s -H "X-aws-ec2-metadata-token: $T" http://169.254.169.254/latest/meta-data/instance-id)
+VOL=$(aws ec2 describe-volumes --filters "Name=attachment.instance-id,Values=$IID" "Name=attachment.device,Values=/dev/sdf" \
+  --query 'Volumes[0].VolumeId' --output text)
+aws ec2 create-snapshot --volume-id "$VOL" --description "${prefix} pgdata $(hostname) $(date -u +%FT%TZ)" \
+  --tag-specifications "ResourceType=snapshot,Tags=[{Key=Project,Value=${prefix}},{Key=Purpose,Value=pgdata}]" \
+  --query SnapshotId --output text
+CUTOFF=$(date -u -d "-${retention_days} days" +%Y-%m-%dT%H:%M:%S)
+for s in $(aws ec2 describe-snapshots --owner-ids self \
+    --filters "Name=tag:Project,Values=${prefix}" "Name=tag:Purpose,Values=pgdata" \
+    --query "Snapshots[?StartTime='$CUTOFF'].SnapshotId" --output text); do
+  aws ec2 delete-snapshot --snapshot-id "$s" && echo "deleted old $s"
+done
+EOF
+chmod 0755 /usr/local/bin/pg-backup.sh /usr/local/bin/ebs-snapshot.sh
+
+for job in pg-backup ebs-snapshot; do
+  cat > "/etc/systemd/system/$job.service" EOF
+[Unit]
+Description=${prefix} $job
+After=network-online.target postgresql.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/$job.sh
+EOF
+done
+cat > /etc/systemd/system/pg-backup.timer 'EOF'
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=120
+Persistent=true
+[Install]
+WantedBy=timers.target
+EOF
+cat > /etc/systemd/system/ebs-snapshot.timer 'EOF'
+[Timer]
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+[Install]
+WantedBy=timers.target
+EOF
+systemctl daemon-reload
+systemctl enable --now pg-backup.timer ebs-snapshot.timer
+
+# ---------- CloudWatch agent: логи PostgreSQL + заполненность диска ----------
+curl -fsSL -o /tmp/cwa.deb https://amazoncloudwatch-agent.s3.amazonaws.com/ubuntu/amd64/latest/amazon-cloudwatch-agent.deb
+dpkg -i /tmp/cwa.deb
+cat > /opt/aws/amazon-cloudwatch-agent/etc/cwa.json 'EOF'
+{
+  "logs": {"logs_collected": {"files": {"collect_list": [
+    {"file_path": "/var/log/postgresql/postgresql-18-main.log", "log_group_name": "/${prefix}/db", "log_stream_name": "{hostname}-postgres"},
+    {"file_path": "/var/log/bootstrap.log", "log_group_name": "/${prefix}/db", "log_stream_name": "{hostname}-bootstrap"}
+  ]}}},
+  "metrics": {"namespace": "${prefix}/db",
+    "append_dimensions": {"InstanceId": "$${aws:InstanceId}"},
+    "metrics_collected": {
+      "disk": {"measurement": ["used_percent"], "resources": ["/var/lib/postgresql"]},
+      "mem": {"measurement": ["mem_used_percent"]}}}
+}
+EOF
+/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s \
+  -c file:/opt/aws/amazon-cloudwatch-agent/etc/cwa.json
+echo "db bootstrap finished: $ROLE"

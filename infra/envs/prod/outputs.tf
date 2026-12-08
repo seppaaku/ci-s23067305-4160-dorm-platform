@@ -1,0 +1,13 @@
+output "app_url" { value = "https://${module.lb.alb_dns_name}" }
+output "vpc_id" { value = module.network.vpc_id }
+output "subnets" { value = module.network.subnet_table }
+output "server_instance_id" { value = module.cluster.server_id }
+output "asg_name" { value = module.cluster.asg_name }
+output "db_primary_ip" { value = module.database.primary_ip }
+output "db_replica_ip" { value = module.database.replica_ip }
+output "db_instance_ids" { value = module.database.instance_ids }
+output "ecr_repository" { value = module.storage.ecr_repository_url }
+output "data_bucket" { value = module.storage.data_bucket }
+output "app_secret_name" { value = module.secrets.app_secret_name } # только имя, не значение
+output "iam_node_policy_json" { value = module.iam.node_policy_json }
+output "iam_db_policy_json" { value = module.iam.db_policy_json }
