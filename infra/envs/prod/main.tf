@@ -81,5 +81,5 @@ module "monitoring" {
   enable_budget      = var.enable_budget
   alb_arn_suffix     = module.lb.alb_arn_suffix
   tg_arn_suffix      = module.lb.target_group_arn_suffix
-  asg_name           = "${var.prefix}-agents"   # имя известно заранее, чтобы не было цикла
+  asg_name           = "${var.prefix}-agents" # имя известно заранее, чтобы не было цикла
 }

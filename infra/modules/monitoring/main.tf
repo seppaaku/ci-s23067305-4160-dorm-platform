@@ -127,25 +127,25 @@ resource "aws_cloudwatch_dashboard" "main" {
           ["AWS/ApplicationELB", "RequestCount", "LoadBalancer", var.alb_arn_suffix],
           [".", "HTTPCode_Target_5XX_Count", ".", "."],
           [".", "HTTPCode_ELB_5XX_Count", ".", "."]
-        ] } },
+      ] } },
       { type = "metric", x = 12, y = 0, width = 12, height = 6, properties = {
         title = "Latency p95 (s)", region = var.region, period = 60,
-        metrics = [["AWS/ApplicationELB", "TargetResponseTime", "LoadBalancer", var.alb_arn_suffix, { stat = "p95" }]] } },
+      metrics = [["AWS/ApplicationELB", "TargetResponseTime", "LoadBalancer", var.alb_arn_suffix, { stat = "p95" }]] } },
       { type = "metric", x = 0, y = 6, width = 12, height = 6, properties = {
         title = "Agents: CPU % and instances in service", region = var.region, period = 60,
         metrics = [
           ["AWS/EC2", "CPUUtilization", "AutoScalingGroupName", var.asg_name, { stat = "Average" }],
           ["AWS/AutoScaling", "GroupInServiceInstances", "AutoScalingGroupName", var.asg_name, { stat = "Maximum", yAxis = "right" }]
-        ] } },
+      ] } },
       { type = "metric", x = 12, y = 6, width = 12, height = 6, properties = {
         title = "Targets healthy / unhealthy", region = var.region, stat = "Maximum", period = 60,
         metrics = [
           ["AWS/ApplicationELB", "HealthyHostCount", "TargetGroup", var.tg_arn_suffix, "LoadBalancer", var.alb_arn_suffix],
           [".", "UnHealthyHostCount", ".", ".", ".", "."]
-        ] } },
+      ] } },
       { type = "metric", x = 0, y = 12, width = 12, height = 6, properties = {
         title = "DB data disk used %", region = var.region, period = 300,
-        metrics = [[{ id = "e1", expression = "SEARCH('{${var.prefix}/db,InstanceId,device,fstype,path} MetricName=\"disk_used_percent\"', 'Average', 300)" }]] } }
+      metrics = [[{ id = "e1", expression = "SEARCH('{${var.prefix}/db,InstanceId,device,fstype,path} MetricName=\"disk_used_percent\"', 'Average', 300)" }]] } }
     ]
   })
 }
@@ -154,7 +154,7 @@ resource "aws_cloudwatch_dashboard" "main" {
 resource "aws_cloudwatch_query_definition" "trace" {
   name            = "${var.prefix}/trace-request-id"
   log_group_names = [aws_cloudwatch_log_group.pods.name]
-  query_string    = -EOT
+  query_string    = <<-EOT
     fields @timestamp, kubernetes.pod_name, kubernetes.host, method, path, status, duration_ms, request_id
     | filter request_id like /PASTE-TRACE-ID-HERE/
     | sort @timestamp asc
