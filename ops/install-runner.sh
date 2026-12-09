@@ -4,7 +4,7 @@
 # The token comes from GitHub: Settings -> Actions -> Runners -> New self-hosted runner.
 set -euo pipefail
 REPO_URL=${1:?repo url}; TOKEN=${2:?registration token}
-VER=2.321.0
+VER=2.338.2
 mkdir -p ~/actions-runner && cd ~/actions-runner
 if [ ! -f ./config.sh ]; then
   curl -fsSL -o runner.tgz "https://github.com/actions/runner/releases/download/v${VER}/actions-runner-linux-x64-${VER}.tar.gz"
